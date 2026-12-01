@@ -206,3 +206,86 @@ test('a notice replaces a held alert instead of being dropped', async () => {
   await tick();
   assert.deepEqual(sidecar.spoken, ['Long line.', 'Notice.']);
 });
+
+// ---- background lines: say({ interrupt: false }) waits instead of cutting the line that is playing ----
+
+test('a background line never cuts off a line in progress and plays when it ends', async () => {
+  sidecar.holdLines = true;
+  await voice.say({ paneId: 'p1', key: 'p1#1', text: 'Long line.' });
+  const r = await voice.say({ paneId: 'p1', key: 'p1#2', text: 'Newer.', interrupt: false });
+  assert.deepEqual(r, { spoken: false, reason: 'pending' });
+  assert.equal(sidecar.playing, true, 'the first line is still playing');
+  assert.deepEqual(sidecar.spoken, ['Long line.']);
+  sidecar.endCurrent();
+  await tick();
+  assert.deepEqual(sidecar.spoken, ['Long line.', 'Newer.']);
+});
+
+test('a background line on an idle voice plays at once', async () => {
+  const r = await voice.say({ paneId: 'p1', key: 'p1#1', text: 'Now.', interrupt: false });
+  assert.equal(r.spoken, true);
+  assert.deepEqual(sidecar.spoken, ['Now.']);
+});
+
+test('several background lines coalesce: only the newest plays', async () => {
+  sidecar.holdLines = true;
+  await voice.say({ paneId: 'p1', key: 'p1#1', text: 'Long line.' });
+  await voice.say({ paneId: 'p1', key: 'p1#2', text: 'Older.', interrupt: false });
+  await voice.say({ paneId: 'p1', key: 'p1#3', text: 'Newest.', interrupt: false });
+  sidecar.endCurrent();
+  await tick();
+  assert.deepEqual(sidecar.spoken, ['Long line.', 'Newest.']);
+});
+
+test('a focus change (cancel) discards the pending background line', async () => {
+  sidecar.holdLines = true;
+  await voice.say({ paneId: 'p1', key: 'p1#1', text: 'Long line.' });
+  await voice.say({ paneId: 'p1', key: 'p1#2', text: 'Stale.', interrupt: false });
+  voice.cancel();
+  await tick();
+  assert.equal(sidecar.playing, false);
+  assert.deepEqual(sidecar.spoken, ['Long line.'], 'the stale line never plays');
+});
+
+test('muting discards the pending background line', async () => {
+  sidecar.holdLines = true;
+  await voice.say({ paneId: 'p1', key: 'p1#1', text: 'Long line.' });
+  await voice.say({ paneId: 'p1', key: 'p1#2', text: 'Stale.', interrupt: false });
+  voice.toggleMute();
+  voice.toggleMute();
+  await tick();
+  assert.deepEqual(sidecar.spoken, ['Long line.']);
+});
+
+test('a pending background line that is no longer relevant is dropped', async () => {
+  sidecar.holdLines = true;
+  let relevant = true;
+  await voice.say({ paneId: 'p1', key: 'p1#1', text: 'Long line.' });
+  await voice.say({ paneId: 'p1', key: 'p1#2', text: 'Stale.', interrupt: false, relevant: () => relevant });
+  relevant = false;
+  sidecar.endCurrent();
+  await tick();
+  assert.deepEqual(sidecar.spoken, ['Long line.']);
+});
+
+test('a pending background line for a revision already spoken is dropped', async () => {
+  sidecar.holdLines = true;
+  await voice.say({ paneId: 'p1', key: 'p1#1', text: 'Long line.' });
+  await voice.say({ paneId: 'p1', key: 'p1#1', text: 'Long line.', interrupt: false });
+  sidecar.endCurrent();
+  await tick();
+  assert.deepEqual(sidecar.spoken, ['Long line.']);
+});
+
+test('a held alert plays before the pending background line', async () => {
+  sidecar.holdLines = true;
+  await voice.say({ paneId: 'p1', key: 'p1#1', text: 'Long line.' });
+  await voice.say({ paneId: 'p1', key: 'p1#2', text: 'Background.', interrupt: false });
+  voice.alert({ key: 'a1', text: 'Alert.' });
+  sidecar.endCurrent();
+  await tick();
+  assert.deepEqual(sidecar.spoken, ['Long line.', 'Alert.']);
+  sidecar.endCurrent();
+  await tick();
+  assert.deepEqual(sidecar.spoken, ['Long line.', 'Alert.', 'Background.']);
+});

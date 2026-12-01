@@ -231,7 +231,12 @@ export function createNarrator({
       const current = (await herdr.request('pane.current')).pane;
       if (current?.pane_id !== paneId || timer !== null) return;
       if (summariser.get(paneId)?.text !== text) return; // superseded while we asked
-      await voice.say({ paneId, key, text });
+      // Never cut off a line that is playing: wait for it, unless focus moves or a newer Summary replaces this one.
+      const gen = generation;
+      await voice.say({
+        paneId, key, text, interrupt: false,
+        relevant: () => gen === generation && summariser.get(paneId)?.text === text,
+      });
     } catch (err) {
       log({ level: 'error', msg: 'speaking a background summary failed', err: err.message });
     }
