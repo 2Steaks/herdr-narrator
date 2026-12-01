@@ -173,7 +173,7 @@ Start with `sh narrator/doctor.sh`. It checks the process and voice sidecar, whe
 cd narrator && npm test        # a bare `node --test` hangs on measure/
 ```
 
-Tests use a fake Herdr server, a fake voice sidecar and fake model providers, so they need no network and make no sound. `measure/` holds timing scripts that use the real voice and a fake Herdr (`node measure/sidecar-latency.mjs`, `focus-latency.mjs`, and others). Design decisions are in [`../docs/adr`](../docs/adr) and the vocabulary in [`../GLOSSARY.md`](../GLOSSARY.md).
+Tests use a fake Herdr server, a fake voice sidecar and fake model providers, so they need no network and make no sound. `measure/` holds timing scripts that use the real voice and a fake Herdr (`node measure/sidecar-latency.mjs`, `focus-latency.mjs`, and others). To judge a change to `prompt.md`, run `node --env-file=$HOME/.narrator/config.env measure/prompt-compare.mjs`: it sends 14 synthetic replies through the real model with the committed prompt and your edited one, and prints the pairs to read side by side (it calls the model, so it stays out of `npm test`). Design decisions are in [`../docs/adr`](../docs/adr) and the vocabulary in [`../GLOSSARY.md`](../GLOSSARY.md).
 
 ## Licence
 
