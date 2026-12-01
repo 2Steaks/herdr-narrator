@@ -2,6 +2,9 @@
 //
 //   say()     a line about the pane the user is looking at (Summary, Rollup). Cuts off whatever is playing.
 //             Silent when muted, and silent when that pane's revision was already spoken (no repeats).
+//             With interrupt:false (a background Summary landing) it never cuts a line off: it waits in a single
+//             slot, a newer one replaces it, and it plays when the voice is idle if relevant() still says yes.
+//             A focus change (cancel) or a mute discards it.
 //   alert()   a line the user did not ask for (Blocked alert, expired-login notice). Never interrupts a line in progress:
 //             it waits in a single slot until the voice is idle and no focus change is settling. Muted drops it.
 //             A second alert while the slot is full returns 'dropped'; onIdle() fires when the slot is free and the
@@ -18,6 +21,7 @@ export function createVoice({ sidecar, state, log = () => {}, onIdle = () => {} 
   let lineSeq = 0;
   let quiet = false; // a focus change is settling: hold alerts so they do not talk over or get cut by the new line
   let held = null; // the one alert waiting for the voice to go idle
+  let pending = null; // the newest background line waiting for the voice to go idle: { paneId, key, text, relevant }
 
   function track(res, entry) {
     const mine = ++lineSeq;
@@ -52,6 +56,7 @@ export function createVoice({ sidecar, state, log = () => {}, onIdle = () => {} 
 
   function flush() {
     if (playing || starting || quiet || state.muted) return;
+    if (!held && pending) return playPending();
     if (!held) return onIdle(); // idle with a free slot: the caller may retry alerts that were dropped
     const entry = held;
     held = null;
@@ -60,6 +65,20 @@ export function createVoice({ sidecar, state, log = () => {}, onIdle = () => {} 
       return onIdle();
     }
     start(entry, entry).catch((err) => log({ level: 'error', msg: 'alert failed', err: err.message }));
+  }
+
+  function playPending() {
+    const line = pending;
+    pending = null;
+    if (line.relevant && !line.relevant()) {
+      log({ level: 'info', msg: 'pending line no longer relevant', key: line.key });
+      return flush();
+    }
+    if (line.paneId && spoken.get(line.paneId) === line.key) return flush();
+    start({ key: line.key, text: line.text }, null).then(
+      (out) => { if (out.spoken && line.paneId) spoken.set(line.paneId, line.key); },
+      (err) => log({ level: 'error', msg: 'pending line failed', err: err.message }),
+    );
   }
 
   return {
@@ -75,6 +94,7 @@ export function createVoice({ sidecar, state, log = () => {}, onIdle = () => {} 
 
     /** Cut off the line that is playing (a new focus event). */
     cancel() {
+      pending = null; // a line waiting for the old focus is stale now
       sidecar.cancel();
     },
 
@@ -82,9 +102,13 @@ export function createVoice({ sidecar, state, log = () => {}, onIdle = () => {} 
      * Speak a line now. `paneId` plus `key` make it a once-per-revision line. Resolves { spoken, res? }.
      * Muted or already spoken: { spoken: false, reason }.
      */
-    async say({ paneId, key, text }) {
+    async say({ paneId, key, text, interrupt = true, relevant }) {
       if (state.muted) return { spoken: false, reason: 'muted' };
       if (paneId && spoken.get(paneId) === key) return { spoken: false, reason: 'repeat' };
+      if (!interrupt && (playing || starting || quiet)) {
+        pending = { paneId, key, text, relevant }; // replaces an older pending line: only the newest is worth saying
+        return { spoken: false, reason: 'pending' };
+      }
       const out = await start({ key, text }, null);
       // Once its audio has started it counts as spoken, even if a newer focus cuts it off: leaving a tab and coming
       // back does not repeat it. The user asks for it again with replay.
@@ -131,6 +155,7 @@ export function createVoice({ sidecar, state, log = () => {}, onIdle = () => {} 
     toggleMute() {
       const muted = state.toggleMuted();
       if (muted) held = null;
+      pending = null;
       lineSeq++; // whatever was playing no longer owns the voice
       playing = false;
       sidecar.cancel();
